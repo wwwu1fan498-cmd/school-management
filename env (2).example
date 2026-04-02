@@ -1,0 +1,74 @@
+const express = require('express');
+const router = express.Router();
+const Attendance = require('../models/Attendance');
+const { protect, authorize } = require('../middleware/auth');
+
+router.get('/', protect, async (req, res) => {
+  try {
+    const { studentId, class: cls, month, year, date } = req.query;
+    const query = {};
+    if (studentId) query.studentId = studentId;
+    if (cls) query.class = cls;
+    if (month) query.month = month;
+    if (year) query.year = year;
+    if (date) query.date = new Date(date);
+    const attendance = await Attendance.find(query).populate('studentId', 'name rollNumber').sort({ date: -1 });
+    res.json({ success: true, attendance });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+router.get('/student/:studentId/summary', protect, async (req, res) => {
+  try {
+    const { month, year } = req.query;
+    const query = { studentId: req.params.studentId };
+    if (month) query.month = month;
+    if (year) query.year = year;
+    const records = await Attendance.find(query);
+    const summary = {
+      total: records.length,
+      present: records.filter(r => r.status === 'Present').length,
+      absent: records.filter(r => r.status === 'Absent').length,
+      late: records.filter(r => r.status === 'Late').length,
+      percentage: 0
+    };
+    if (summary.total > 0) {
+      summary.percentage = parseFloat(((summary.present / summary.total) * 100).toFixed(2));
+    }
+    res.json({ success: true, summary, records });
+  } catch (err) {
+    res.status(500).json({ message: err.message });
+  }
+});
+
+router.post('/', protect, authorize('admin', 'teacher'), async (req, res) => {
+  try {
+    const dateObj = new Date(req.body.date);
+    const records = Array.isArray(req.body) ? req.body : [req.body];
+    const saved = [];
+    for (const record of records) {
+      const d = new Date(record.date);
+      const att = await Attendance.findOneAndUpdate(
+        { studentId: record.studentId, date: d },
+        { ...record, month: d.getMonth() + 1, year: d.getFullYear(), markedBy: req.user._id },
+        { upsert: true, new: true }
+      );
+      saved.push(att);
+    }
+    res.status(201).json({ success: true, attendance: saved });
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+router.put('/:id', protect, authorize('admin', 'teacher'), async (req, res) => {
+  try {
+    const att = await Attendance.findByIdAndUpdate(req.params.id, req.body, { new: true });
+    res.json({ success: true, attendance: att });
+  } catch (err) {
+    res.status(400).json({ message: err.message });
+  }
+});
+
+module.exports = router;
